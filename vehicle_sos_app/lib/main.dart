@@ -1,13 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_lucide/flutter_lucide.dart';
 import 'package:vehicle_sos_app/services/storage_service.dart';
-import 'package:vehicle_sos_app/ui/dashboard_screen.dart';
-import 'package:vehicle_sos_app/ui/alerts_screen.dart';
-import 'package:vehicle_sos_app/ui/contacts_screen.dart';
-import 'package:vehicle_sos_app/ui/settings_screen.dart';
+import 'package:vehicle_sos_app/screens/auth/login_screen.dart';
+import 'package:vehicle_sos_app/screens/dashboard_screen.dart';
+import 'package:vehicle_sos_app/screens/alerts_screen.dart';
+import 'package:vehicle_sos_app/screens/contacts_screen.dart';
+import 'package:vehicle_sos_app/screens/settings_screen.dart';
 import 'dart:async'; // For Timer
 import 'package:url_launcher/url_launcher.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:permission_handler/permission_handler.dart';
+
+// Authentication imports
+import 'package:vehicle_sos_app/services/auth_service.dart';
 
 void main() {
   runApp(const VehicleSOSApp());
@@ -24,7 +29,34 @@ class VehicleSOSApp extends StatelessWidget {
         primarySwatch: Colors.blue,
         visualDensity: VisualDensity.adaptivePlatformDensity,
       ),
-      home: const MainScreen(),
+      home: const AuthWrapper(),
+      debugShowCheckedModeBanner: false,
+    );
+  }
+}
+
+class AuthWrapper extends StatelessWidget {
+  const AuthWrapper({Key? key}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder(
+      future: LocalAuthService.instance.getCurrentUser(),
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Scaffold(
+            body: Center(
+              child: CircularProgressIndicator(),
+            ),
+          );
+        }
+        
+        if (snapshot.hasData && snapshot.data != null) {
+          return const MainScreen();
+        }
+        
+        return const LoginScreen();
+      },
     );
   }
 }
@@ -62,6 +94,7 @@ class _MainScreenState extends State<MainScreen> {
       });
     });
     _determinePosition();
+    _requestBluetoothPermissions();
   }
 
   @override
@@ -248,6 +281,14 @@ class _MainScreenState extends State<MainScreen> {
     await _launchUrl('sms:${contact['phone']}?body=$message');
   }
 
+  Future<void> _requestBluetoothPermissions() async {
+    await [
+      Permission.bluetoothScan,
+      Permission.bluetoothConnect,
+      Permission.locationWhenInUse,
+    ].request();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -280,6 +321,7 @@ class _MainScreenState extends State<MainScreen> {
         ),
       ),
       bottomNavigationBar: BottomNavigationBar(
+        type: BottomNavigationBarType.fixed,
         items: const <BottomNavigationBarItem>[
           BottomNavigationBarItem(
             icon: Icon(LucideIcons.house),

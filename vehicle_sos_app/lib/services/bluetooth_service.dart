@@ -69,10 +69,15 @@ class FlutterBluePlusService implements AppBluetoothService {
 
   @override
   Future<void> connect(BluetoothDevice device) async {
-    await device.connect();
-    _connectedDevice = device;
-    _connectedDeviceController.add(device);
-    _discoverServices();
+    try {
+      await device.connect(timeout: const Duration(seconds: 10));
+      _connectedDevice = device;
+      _connectedDeviceController.add(device);
+      await _discoverServices();
+    } catch (e) {
+      _connectedDeviceController.add(null);
+      // Optionally, show error in UI
+    }
   }
 
   @override
@@ -95,7 +100,7 @@ class FlutterBluePlusService implements AppBluetoothService {
           if (characteristic.uuid == characteristicUuid &&
               characteristic.properties.notify) {
             await characteristic.setNotifyValue(true);
-            _valueSubscription = characteristic.value.listen((value) {
+            _valueSubscription = characteristic.lastValueStream.listen((value) {
               final dataString = String.fromCharCodes(value);
               final parts = dataString.split(',');
               if (parts.length == 5) {

@@ -42,15 +42,49 @@ class _DashboardScreenState extends State<DashboardScreen> {
     alertsCount: 0,
   );
   StreamSubscription? _dataSubscription;
+  bool _isScanning = false;
 
   @override
   void initState() {
     super.initState();
     _dataSubscription = _bluetoothService.systemData.listen((data) {
-      setState(() {
-        _systemData = data;
-      });
+      if (mounted) {
+        setState(() {
+          _systemData = data;
+        });
+      }
     });
+    _checkBluetoothPermissions();
+  }
+
+  Future<void> _checkBluetoothPermissions() async {
+    try {
+      // Check if Bluetooth is supported and enabled
+      if (await FlutterBluePlus.isSupported == false) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Bluetooth not supported by this device')),
+          );
+        }
+        return;
+      }
+
+      // Check Bluetooth state
+      final state = await FlutterBluePlus.adapterState.first;
+      if (state != BluetoothAdapterState.on) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Please enable Bluetooth')),
+          );
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Bluetooth error: $e')),
+        );
+      }
+    }
   }
 
   @override
@@ -150,8 +184,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         stream: _bluetoothService.connectionState,
         initialData: BluetoothConnectionState.disconnected,
         builder: (context, snapshot) {
-          final isConnected =
-              snapshot.data == BluetoothConnectionState.connected;
+          final isConnected = snapshot.data == BluetoothConnectionState.connected;
           return Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -215,9 +248,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           'Vehicle Status',
           _systemData.isEmergency ? 'SOS Active' : 'Protected',
           _systemData.isEmergency ? Colors.red : Colors.green,
-          _systemData.isEmergency
-              ? Colors.red.shade50
-              : Colors.green.shade50,
+          _systemData.isEmergency ? Colors.red.shade50 : Colors.green.shade50,
         ),
         _buildStatusCard(
           LucideIcons.map_pin,
@@ -231,9 +262,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           'Sensors',
           _systemData.sensorStatus ? 'All Active' : 'Inactive',
           _systemData.sensorStatus ? Colors.purple : Colors.grey,
-          _systemData.sensorStatus
-              ? Colors.purple.shade50
-              : Colors.grey.shade50,
+          _systemData.sensorStatus ? Colors.purple.shade50 : Colors.grey.shade50,
         ),
         _buildStatusCard(
           LucideIcons.bell,
@@ -368,69 +397,184 @@ class _DashboardScreenState extends State<DashboardScreen> {
         children: [
           Icon(icon, size: 20),
           const SizedBox(width: 8),
-          Text(label, style: const TextStyle(fontSize: 14)),
+          Flexible(child: Text(label, style: const TextStyle(fontSize: 12))),
         ],
       ),
     );
   }
 
   void _showDeviceScanDialog() {
+    setState(() {
+      _isScanning = true;
+    });
+    
     _bluetoothService.startScan();
+    
     showDialog(
       context: context,
+      barrierDismissible: false,
       builder: (context) {
-        return AlertDialog(
-          title: const Text('Scan for Devices'),
-          content: StreamBuilder<List<ScanResult>>(
-            stream: _bluetoothService.scanResults,
-            initialData: const [],
-            builder: (context, snapshot) {
-              if (snapshot.hasError) {
-                return Text('Error: ${snapshot.error}');
-              }
-              if (snapshot.connectionState == ConnectionState.waiting) {
-                return const Center(child: CircularProgressIndicator());
-              }
-              final serviceUuid = Guid("12345678-1234-1234-1234-1234567890ab");
-              final results = snapshot.data!
-                  .where((r) => r.advertisementData.serviceUuids.contains(serviceUuid))
-                  .toList();
-              return SizedBox(
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Scan for Devices'),
+                  IconButton(
+                    icon: const Icon(LucideIcons.refresh_cw),
+                    onPressed: _isScanning ? null : () {
+                      setDialogState(() {
+                        _isScanning = true;
+                      });
+                      _bluetoothService.stopScan().then((_) {
+                        _bluetoothService.startScan();
+                      });
+                    },
+                  ),
+                ],
+              ),
+              content: SizedBox(
                 width: double.maxFinite,
-                child: ListView.builder(
-                  itemCount: results.length,
-                  itemBuilder: (context, index) {
-                    final result = results[index];
-                    final deviceName =
-                        result.advertisementData.advName.isNotEmpty
-                            ? result.advertisementData.advName
-                            : result.device.platformName.isNotEmpty
-                                ? result.device.platformName
-                                : 'Unknown Device';
-                    return ListTile(
-                      title: Text(deviceName),
-                      subtitle: Text(result.device.remoteId.toString()),
-                      onTap: () {
-                        _bluetoothService.connect(result.device);
-                        Navigator.of(context).pop();
+                height: 300,
+                child: StreamBuilder<bool>(
+                  stream: _bluetoothService.isScanning,
+                  initialData: false,
+                  builder: (context, scanningSnapshot) {
+                    final isCurrentlyScanning = scanningSnapshot.data ?? false;
+                    
+                    if (!isCurrentlyScanning && _isScanning) {
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (mounted) {
+                          setDialogState(() {
+                            _isScanning = false;
+                          });
+                        }
+                      });
+                    }
+                    
+                    return StreamBuilder<List<ScanResult>>(
+                      stream: _bluetoothService.scanResults,
+                      initialData: const [],
+                      builder: (context, snapshot) {
+                        if (snapshot.hasError) {
+                          return Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(LucideIcons.badge_alert, size: 48, color: Colors.red.shade300),
+                              const SizedBox(height: 16),
+                              Text('Error: ${snapshot.error}'),
+                              const SizedBox(height: 16),
+                              ElevatedButton(
+                                onPressed: () {
+                                  setDialogState(() {
+                                    _isScanning = true;
+                                  });
+                                  _bluetoothService.startScan();
+                                },
+                                child: const Text('Retry'),
+                              ),
+                            ],
+                          );
+                        }
+                        
+                        if (isCurrentlyScanning) {
+                          return const Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              CircularProgressIndicator(),
+                              SizedBox(height: 16),
+                              Text('Scanning for nearby devices...'),
+                            ],
+                          );
+                        }
+                        
+                        final results = snapshot.data ?? [];
+                        
+                        if (results.isEmpty) {
+                          return Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(LucideIcons.bluetooth_off, size: 48, color: Colors.grey.shade400),
+                              const SizedBox(height: 16),
+                              const Text('No devices found'),
+                              const SizedBox(height: 16),
+                              ElevatedButton(
+                                onPressed: () {
+                                  setDialogState(() {
+                                    _isScanning = true;
+                                  });
+                                  _bluetoothService.startScan();
+                                },
+                                child: const Text('Scan Again'),
+                              ),
+                            ],
+                          );
+                        }
+                        
+                        return ListView.builder(
+                          itemCount: results.length,
+                          itemBuilder: (context, index) {
+                            final result = results[index];
+                            final deviceName = result.advertisementData.advName.isNotEmpty
+                                ? result.advertisementData.advName
+                                : result.device.platformName.isNotEmpty
+                                    ? result.device.platformName
+                                    : 'Unknown Device';
+                            
+                            return Card(
+                              child: ListTile(
+                                leading: const Icon(LucideIcons.bluetooth),
+                                title: Text(deviceName),
+                                subtitle: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(result.device.remoteId.toString()),
+                                    Text('RSSI: ${result.rssi} dBm'),
+                                  ],
+                                ),
+                                trailing: Icon(
+                                  LucideIcons.signal,
+                                  color: result.rssi > -60
+                                      ? Colors.green
+                                      : result.rssi > -80
+                                          ? Colors.orange
+                                          : Colors.red,
+                                ),
+                                onTap: () {
+                                  _bluetoothService.stopScan();
+                                  _bluetoothService.connect(result.device);
+                                  Navigator.of(context).pop();
+                                },
+                              ),
+                            );
+                          },
+                        );
                       },
                     );
                   },
                 ),
-              );
-            },
-          ),
-          actions: [
-            TextButton(
-              onPressed: () {
-                _bluetoothService.stopScan();
-                Navigator.of(context).pop();
-              },
-              child: const Text('Cancel'),
-            ),
-          ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () {
+                    _bluetoothService.stopScan();
+                    setState(() {
+                      _isScanning = false;
+                    });
+                    Navigator.of(context).pop();
+                  },
+                  child: const Text('Cancel'),
+                ),
+              ],
+            );
+          },
         );
       },
-    );
+    ).then((_) {
+      setState(() {
+        _isScanning = false;
+      });
+    });
   }
 }
